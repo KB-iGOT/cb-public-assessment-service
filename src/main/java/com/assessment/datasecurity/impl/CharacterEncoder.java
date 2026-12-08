@@ -112,33 +112,52 @@ public abstract class CharacterEncoder {
    * a final line that is shorter than bytesPerLine().
    */
   public void encode(InputStream inStream, OutputStream outStream) throws IOException {
-    int j;
-    int numBytes;
+    encodeStream(inStream, outStream, false);
+  }
+
+  /**
+   * Shared implementation for encode(InputStream, OutputStream) and encodeBuffer(InputStream,
+   * OutputStream), which differ only in whether the line suffix is written for a final line
+   * shorter than bytesPerLine().
+   */
+  private void encodeStream(InputStream inStream, OutputStream outStream, boolean alwaysWriteLineSuffix)
+      throws IOException {
     byte tmpbuffer[] = new byte[bytesPerLine()];
 
     encodeBufferPrefix(outStream);
 
-    while (true) {
-      numBytes = readFully(inStream, tmpbuffer);
-      if (numBytes == 0) {
+    int numBytes;
+    while ((numBytes = readFully(inStream, tmpbuffer)) != 0) {
+      encodeLine(outStream, tmpbuffer, numBytes);
+      if (!writeLineSuffixAndContinue(outStream, numBytes, alwaysWriteLineSuffix)) {
         break;
-      }
-      encodeLinePrefix(outStream, numBytes);
-      for (j = 0; j < numBytes; j += bytesPerAtom()) {
-
-        if ((j + bytesPerAtom()) <= numBytes) {
-          encodeAtom(outStream, tmpbuffer, j, bytesPerAtom());
-        } else {
-          encodeAtom(outStream, tmpbuffer, j, (numBytes) - j);
-        }
-      }
-      if (numBytes < bytesPerLine()) {
-        break;
-      } else {
-        encodeLineSuffix(outStream);
       }
     }
     encodeBufferSuffix(outStream);
+  }
+
+  private void encodeLine(OutputStream outStream, byte[] tmpbuffer, int numBytes) throws IOException {
+    encodeLinePrefix(outStream, numBytes);
+    for (int j = 0; j < numBytes; j += bytesPerAtom()) {
+      if ((j + bytesPerAtom()) <= numBytes) {
+        encodeAtom(outStream, tmpbuffer, j, bytesPerAtom());
+      } else {
+        encodeAtom(outStream, tmpbuffer, j, (numBytes) - j);
+      }
+    }
+  }
+
+  private boolean writeLineSuffixAndContinue(OutputStream outStream, int numBytes, boolean alwaysWriteLineSuffix)
+      throws IOException {
+    if (alwaysWriteLineSuffix) {
+      encodeLineSuffix(outStream);
+      return numBytes >= bytesPerLine();
+    } else if (numBytes < bytesPerLine()) {
+      return false;
+    } else {
+      encodeLineSuffix(outStream);
+      return true;
+    }
   }
 
   /**
@@ -241,31 +260,7 @@ public abstract class CharacterEncoder {
    * add the line at the end of a final line that is shorter than bytesPerLine().
    */
   public void encodeBuffer(InputStream inStream, OutputStream outStream) throws IOException {
-    int j;
-    int numBytes;
-    byte tmpbuffer[] = new byte[bytesPerLine()];
-
-    encodeBufferPrefix(outStream);
-
-    while (true) {
-      numBytes = readFully(inStream, tmpbuffer);
-      if (numBytes == 0) {
-        break;
-      }
-      encodeLinePrefix(outStream, numBytes);
-      for (j = 0; j < numBytes; j += bytesPerAtom()) {
-        if ((j + bytesPerAtom()) <= numBytes) {
-          encodeAtom(outStream, tmpbuffer, j, bytesPerAtom());
-        } else {
-          encodeAtom(outStream, tmpbuffer, j, (numBytes) - j);
-        }
-      }
-      encodeLineSuffix(outStream);
-      if (numBytes < bytesPerLine()) {
-        break;
-      }
-    }
-    encodeBufferSuffix(outStream);
+    encodeStream(inStream, outStream, true);
   }
 
   /**

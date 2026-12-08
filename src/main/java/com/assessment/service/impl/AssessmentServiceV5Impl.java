@@ -45,6 +45,7 @@ import java.sql.Timestamp;
 import java.text.SimpleDateFormat;
 import java.util.*;
 
+import static com.assessment.util.ProjectUtil.updateErrorDetails;
 import static java.util.stream.Collectors.toList;
 
 @Service
@@ -143,48 +144,27 @@ public class AssessmentServiceV5Impl implements AssessmentServiceV5 {
             }
             List<Map<String, Object>> sectionLevelsResults = new ArrayList<>();
             for (Map<String, Object> hierarchySection : hierarchySectionList) {
-                String hierarchySectionId = (String) hierarchySection.get(Constants.IDENTIFIER);
-                String userSectionId = "";
-                Map<String, Object> userSectionData = new HashMap<>();
-                for (Map<String, Object> sectionFromSubmitRequest : sectionListFromSubmitRequest) {
-                    userSectionId = (String) sectionFromSubmitRequest.get(Constants.IDENTIFIER);
-                    if (userSectionId.equalsIgnoreCase(hierarchySectionId)) {
-                        userSectionData = sectionFromSubmitRequest;
-                        break;
-                    }
-                }
-
-                hierarchySection.put(Constants.SCORE_CUTOFF_TYPE, scoreCutOffType);
-                List<Map<String, Object>> questionsListFromSubmitRequest = new ArrayList<>();
-                if (userSectionData.containsKey(Constants.CHILDREN)
-                        && !ObjectUtils.isEmpty(userSectionData.get(Constants.CHILDREN))) {
-                    questionsListFromSubmitRequest = (List<Map<String, Object>>) userSectionData
-                            .get(Constants.CHILDREN);
-                }
+                List<Map<String, Object>> questionsListFromSubmitRequest = ProjectUtil.findUserSectionQuestions(
+                        hierarchySection, sectionListFromSubmitRequest, scoreCutOffType);
                 List<String> desiredKeys = Lists.newArrayList(Constants.IDENTIFIER);
                 List<Object> questionsList = questionsListFromSubmitRequest.stream()
                         .flatMap(x -> desiredKeys.stream().filter(x::containsKey).map(x::get)).collect(toList());
                 List<String> questionsListFromAssessmentHierarchy = questionsList.stream()
                         .map(object -> Objects.toString(object, null)).collect(toList());
                 Map<String, Object> result = new HashMap<>();
+                String hierarchySectionId = (String) hierarchySection.get(Constants.IDENTIFIER);
                 Map<String, Object> questionSetDetailsMap = getParamDetailsForQTypes(hierarchySection, assessmentHierarchy, hierarchySectionId);
                 switch (scoreCutOffType) {
                     case Constants.ASSESSMENT_LEVEL_SCORE_CUTOFF: {
                         result.putAll(createResponseMapWithProperStructure(hierarchySection,
                                 assessUtilServ.validateQumlAssessmentV2(questionSetDetailsMap, questionsListFromAssessmentHierarchy,
                                         questionsListFromSubmitRequest, assessUtilServ.readQListfromCache(questionsListFromAssessmentHierarchy, assessmentIdFromRequest, editMode))));
-                        Map<String, Object> finalRes = calculateAssessmentFinalResults(result);
+                        Map<String, Object> finalRes = ProjectUtil.calculateAssessmentFinalResults(result, true, logger);
                         outgoingResponse.getResult().putAll(finalRes);
                         outgoingResponse.getResult().put(Constants.PRIMARY_CATEGORY, assessmentPrimaryCategory);
                         if (!Constants.PRACTICE_QUESTION_SET.equalsIgnoreCase(assessmentPrimaryCategory) && !editMode) {
-                            String questionSetFromAssessmentString = (String) existingAssessmentData
-                                    .get(Constants.ASSESSMENT_READ_RESPONSE_KEY);
-                            Map<String, Object> questionSetFromAssessment = null;
-                            if (StringUtils.isNotBlank(questionSetFromAssessmentString)) {
-                                questionSetFromAssessment = mapper.readValue(questionSetFromAssessmentString,
-                                        new TypeReference<Map<String, Object>>() {
-                                        });
-                            }
+                            Map<String, Object> questionSetFromAssessment = ProjectUtil
+                                    .extractQuestionSetFromAssessment(existingAssessmentData, mapper);
                             writeDataToDatabaseAndTriggerKafkaEvent(submitRequest, email, questionSetFromAssessment, finalRes,
                                     (String) assessmentHierarchy.get(Constants.PRIMARY_CATEGORY),contextId);
                         }
@@ -217,14 +197,8 @@ public class AssessmentServiceV5Impl implements AssessmentServiceV5 {
                     outgoingResponse.getParams().setStatus(Constants.SUCCESS);
                     outgoingResponse.setResponseCode(HttpStatus.OK);
                     outgoingResponse.getResult().put(Constants.PRIMARY_CATEGORY, assessmentPrimaryCategory);
-                    String questionSetFromAssessmentString = (String) existingAssessmentData
-                            .get(Constants.ASSESSMENT_READ_RESPONSE_KEY);
-                    Map<String, Object> questionSetFromAssessment = null;
-                    if (StringUtils.isNotBlank(questionSetFromAssessmentString)) {
-                        questionSetFromAssessment = mapper.readValue(questionSetFromAssessmentString,
-                                new TypeReference<Map<String, Object>>() {
-                                });
-                    }
+                    Map<String, Object> questionSetFromAssessment = ProjectUtil
+                            .extractQuestionSetFromAssessment(existingAssessmentData, mapper);
                     writeDataToDatabaseAndTriggerKafkaEvent(submitRequest, email, questionSetFromAssessment, result,
                             (String) assessmentHierarchy.get(Constants.PRIMARY_CATEGORY),contextId);
                 }else {
@@ -245,12 +219,6 @@ public class AssessmentServiceV5Impl implements AssessmentServiceV5 {
         return outgoingResponse;
     }
 
-    private void updateErrorDetails(SBApiResponse response, String errMsg, HttpStatus responseCode) {
-        response.getParams().setStatus(Constants.FAILED);
-        response.getParams().setErrmsg(errMsg);
-        response.setResponseCode(responseCode);
-    }
-
     private int calculateAssessmentRetakeCount(String email, String assessmentId, String contextId) {
         List<Map<String, Object>> userAssessmentDataList = assessUtilServ.readUserSubmittedAssessmentRecords(email,
                 assessmentId, contextId);
@@ -260,100 +228,14 @@ public class AssessmentServiceV5Impl implements AssessmentServiceV5 {
                 .count();
     }
 
-    private Timestamp calculateAssessmentSubmitTime(int expectedDuration, Timestamp assessmentStartTime,
-                                                    int bufferTime) {
-        Calendar cal = Calendar.getInstance();
-        cal.setTimeInMillis(assessmentStartTime.getTime());
-        if (bufferTime > 0) {
-            cal.add(Calendar.SECOND,
-                    expectedDuration + Integer.parseInt(serverProperties.getUserAssessmentSubmissionDuration()));
-        } else {
-            cal.add(Calendar.SECOND, expectedDuration);
-        }
-        return new Timestamp(cal.getTime().getTime());
-    }
-
     private String validateSubmitAssessmentRequest(Map<String, Object> submitRequest, String email, String contextId,
                                                    List<Map<String, Object>> hierarchySectionList, List<Map<String, Object>> sectionListFromSubmitRequest,
                                                  Map<String, Object> assessmentHierarchy, Map<String, Object> existingAssessmentData, boolean editMode) throws Exception {
 
         List<Map<String, Object>> existingDataList = assessUtilServ.readUserSubmittedAssessmentRecords(
                 email, (String) submitRequest.get(Constants.IDENTIFIER), contextId);
-        if (existingDataList.isEmpty()) {
-            return Constants.USER_ASSESSMENT_DATA_NOT_PRESENT;
-        } else {
-            existingAssessmentData.putAll(existingDataList.get(0));
-        }
-
-        Date assessmentStartTime = (Date) existingAssessmentData.get(Constants.START_TIME);
-        if (assessmentStartTime == null) {
-            return Constants.READ_ASSESSMENT_START_TIME_FAILED;
-        }
-        int expectedDuration = (Integer) assessmentHierarchy.get(Constants.EXPECTED_DURATION);
-        Timestamp later = calculateAssessmentSubmitTime(expectedDuration,
-                new Timestamp(assessmentStartTime.getTime()),
-                Integer.parseInt(serverProperties.getUserAssessmentSubmissionDuration()));
-        Timestamp submissionTime = new Timestamp(new Date().getTime());
-        int time = submissionTime.compareTo(later);
-        if (time <= 0) {
-            List<String> desiredKeys = Lists.newArrayList(Constants.IDENTIFIER);
-            List<Object> hierarchySectionIds = hierarchySectionList.stream()
-                    .flatMap(x -> desiredKeys.stream().filter(x::containsKey).map(x::get)).collect(toList());
-            List<Object> submitSectionIds = sectionListFromSubmitRequest.stream()
-                    .flatMap(x -> desiredKeys.stream().filter(x::containsKey).map(x::get)).collect(toList());
-            if (!new HashSet<>(hierarchySectionIds).containsAll(submitSectionIds)) {
-                return Constants.WRONG_SECTION_DETAILS;
-            } else {
-                String areQuestionIdsSame = validateIfQuestionIdsAreSame(submitRequest,
-                        sectionListFromSubmitRequest, desiredKeys, email, existingAssessmentData);
-                if (!areQuestionIdsSame.isEmpty())
-                    return areQuestionIdsSame;
-            }
-        } else {
-            return Constants.ASSESSMENT_SUBMIT_EXPIRED;
-        }
-
-        return "";
-    }
-
-    private String validateIfQuestionIdsAreSame(Map<String, Object> submitRequest,
-                                                List<Map<String, Object>> sectionListFromSubmitRequest, List<String> desiredKeys, String userId,
-                                                Map<String, Object> existingAssessmentData) throws Exception {
-        String questionSetFromAssessmentString = (String) existingAssessmentData
-                .get(Constants.ASSESSMENT_READ_RESPONSE_KEY);
-        if (StringUtils.isNotBlank(questionSetFromAssessmentString)) {
-            Map<String, Object> questionSetFromAssessment = mapper.readValue(questionSetFromAssessmentString,
-                    new TypeReference<Map<String, Object>>() {
-                    });
-            if (questionSetFromAssessment != null && questionSetFromAssessment.get(Constants.CHILDREN) != null) {
-                List<Map<String, Object>> sections = (List<Map<String, Object>>) questionSetFromAssessment
-                        .get(Constants.CHILDREN);
-                List<String> desiredKey = Lists.newArrayList(Constants.CHILD_NODES);
-                List<Object> questionList = sections.stream()
-                        .flatMap(x -> desiredKey.stream().filter(x::containsKey).map(x::get)).collect(toList());
-                List<Object> questionIdsFromAssessmentHierarchy = new ArrayList<>();
-                List<Map<String, Object>> questionsListFromSubmitRequest = new ArrayList<>();
-                for (Object question : questionList) {
-                    questionIdsFromAssessmentHierarchy.addAll((List<String>) question);
-                }
-                for (Map<String, Object> userSectionData : sectionListFromSubmitRequest) {
-                    if (userSectionData.containsKey(Constants.CHILDREN)
-                            && !ObjectUtils.isEmpty(userSectionData.get(Constants.CHILDREN))) {
-                        questionsListFromSubmitRequest
-                                .addAll((List<Map<String, Object>>) userSectionData.get(Constants.CHILDREN));
-                    }
-                }
-                List<Object> userQuestionIdsFromSubmitRequest = questionsListFromSubmitRequest.stream()
-                        .flatMap(x -> desiredKeys.stream().filter(x::containsKey).map(x::get))
-                        .collect(toList());
-                if (!new HashSet<>(questionIdsFromAssessmentHierarchy).containsAll(userQuestionIdsFromSubmitRequest)) {
-                    return Constants.ASSESSMENT_SUBMIT_INVALID_QUESTION;
-                }
-            }
-        } else {
-            return Constants.ASSESSMENT_SUBMIT_QUESTION_READ_FAILED;
-        }
-        return "";
+        return ProjectUtil.validateExistingAssessmentSubmission(existingDataList, existingAssessmentData,
+                assessmentHierarchy, hierarchySectionList, sectionListFromSubmitRequest, serverProperties, mapper);
     }
 
     public Map<String, Object> createResponseMapWithProperStructure(Map<String, Object> hierarchySection,
@@ -392,26 +274,6 @@ public class AssessmentServiceV5Impl implements AssessmentServiceV5 {
         return sectionLevelResult;
     }
 
-    private Map<String, Object> calculateAssessmentFinalResults(Map<String, Object> assessmentLevelResult) {
-        Map<String, Object> res = new HashMap<>();
-        try {
-            res.put(Constants.CHILDREN, Collections.singletonList(assessmentLevelResult));
-            Double result = (Double) assessmentLevelResult.get(Constants.RESULT);
-            res.put(Constants.OVERALL_RESULT, result);
-            res.put(Constants.TOTAL, assessmentLevelResult.get(Constants.TOTAL));
-            res.put(Constants.BLANK, assessmentLevelResult.get(Constants.BLANK));
-            res.put(Constants.CORRECT, assessmentLevelResult.get(Constants.CORRECT));
-            res.put(Constants.PASS_PERCENTAGE, assessmentLevelResult.get(Constants.PASS_PERCENTAGE));
-            res.put(Constants.INCORRECT, assessmentLevelResult.get(Constants.INCORRECT));
-            res.put(Constants.NAME, assessmentLevelResult.get(Constants.NAME));
-            Integer minimumPassPercentage = (Integer) assessmentLevelResult.get(Constants.PASS_PERCENTAGE);
-            res.put(Constants.PASS, result >= minimumPassPercentage);
-        } catch (Exception e) {
-            logger.error("Failed to calculate Assessment final results. Exception: ", e);
-        }
-        return res;
-    }
-
     private void writeDataToDatabaseAndTriggerKafkaEvent(Map<String, Object> submitRequest, String email,
                                                          Map<String, Object> questionSetFromAssessment, Map<String, Object> result, String primaryCategory,String contextId) {
         try {
@@ -445,15 +307,11 @@ public class AssessmentServiceV5Impl implements AssessmentServiceV5 {
             List<Map<String, Object>> submitedAssessmentDetails = assessmentRepository.fetchUserAssessmentDataFromDB(email, (String) submitRequest.get(Constants.IDENTIFIER));
             String recipientName = (String) submitedAssessmentDetails.get(0).get(Constants.NAME);
 
-            Map<String, Object> propertyMap = new HashMap<>();
-            propertyMap.put(Constants.IDENTIFIER, contextId);
-            List<Map<String, Object>> contentHierarchyDetails = cassandraOperation.getRecordsByProperties(serverProperties.getContentHierarchyNamespace(), serverProperties.getContentHierarchyTable(), propertyMap, null);
-
-            String contentHierarchyStr = (String) contentHierarchyDetails.get(0).get(Constants.HIERARCHY);
-            Map<String, Object> contentHierarchyObj = mapper.readValue(contentHierarchyStr, HashMap.class);
-            String courseProvider = (String) contentHierarchyObj.get(Constants.SOURCE);
-            String courseName = (String) contentHierarchyObj.get(Constants.NAME);
-            String coursePosterImage = (String) contentHierarchyObj.get(Constants.POSTER_IMAGE);
+            Map<String, String> courseMetadata = ProjectUtil.fetchCourseMetadata(contextId, cassandraOperation,
+                    serverProperties, mapper);
+            String courseProvider = courseMetadata.get(Constants.SOURCE);
+            String courseName = courseMetadata.get(Constants.NAME);
+            String coursePosterImage = courseMetadata.get(Constants.POSTER_IMAGE);
 
 
             Resource resource = resourceLoader.getResource("classpath:certificate-kafka-json.json");
@@ -825,21 +683,7 @@ public class AssessmentServiceV5Impl implements AssessmentServiceV5 {
     }
 
     private List<String> getQuestionIdList(Map<String, Object> questionListRequest) {
-        try {
-            if (questionListRequest.containsKey(Constants.REQUEST)) {
-                Map<String, Object> request = (Map<String, Object>) questionListRequest.get(Constants.REQUEST);
-                if ((!ObjectUtils.isEmpty(request)) && request.containsKey(Constants.SEARCH)) {
-                    Map<String, Object> searchObj = (Map<String, Object>) request.get(Constants.SEARCH);
-                    if (!ObjectUtils.isEmpty(searchObj) && searchObj.containsKey(Constants.IDENTIFIER)
-                            && !CollectionUtils.isEmpty((List<String>) searchObj.get(Constants.IDENTIFIER))) {
-                        return (List<String>) searchObj.get(Constants.IDENTIFIER);
-                    }
-                }
-            }
-        } catch (Exception e) {
-            logger.error(String.format("Failed to process the questionList request body. %s", e.getMessage()));
-        }
-        return Collections.emptyList();
+        return ProjectUtil.getQuestionIdList(questionListRequest, logger);
     }
 
     private Boolean validateQuestionListRequest(List<String> identifierList, List<String> questionsFromAssessment) {
@@ -987,8 +831,8 @@ public class AssessmentServiceV5Impl implements AssessmentServiceV5 {
 
     private Boolean addAssessmentDataToDB(String email, String name, String contextId, String assessmentIdentifier, Map<String, Object> assessmentAllDetail, Timestamp assessmentStartTime, SBApiResponse outgoingResponse) {
         int expectedDuration = (Integer) assessmentAllDetail.get(Constants.EXPECTED_DURATION);
-        Timestamp assessmentEndTime = calculateAssessmentSubmitTime(expectedDuration,
-                assessmentStartTime, 0);
+        Timestamp assessmentEndTime = ProjectUtil.calculateAssessmentSubmitTime(expectedDuration,
+                assessmentStartTime, 0, serverProperties);
         Map<String, Object> assessmentData = readAssessmentLevelData(assessmentAllDetail);
         assessmentData.put(Constants.START_TIME, assessmentStartTime.getTime());
         assessmentData.put(Constants.END_TIME, assessmentEndTime.getTime());
@@ -1330,15 +1174,11 @@ public class AssessmentServiceV5Impl implements AssessmentServiceV5 {
             SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd");
             String completionDate = dateFormat.format(new Date());
 
-            Map<String, Object> propertyMap = new HashMap<>();
-            propertyMap.put(Constants.IDENTIFIER, contextId);
-            List<Map<String, Object>> contentHierarchyDetails = cassandraOperation.getRecordsByProperties(serverProperties.getContentHierarchyNamespace(), serverProperties.getContentHierarchyTable(), propertyMap, null);
-
-            String contentHierarchyStr = (String) contentHierarchyDetails.get(0).get(Constants.HIERARCHY);
-            Map<String, Object> contentHierarchyObj = mapper.readValue(contentHierarchyStr, HashMap.class);
-            String courseProvider = (String) contentHierarchyObj.get(Constants.SOURCE);
-            String courseName = (String) contentHierarchyObj.get(Constants.NAME);
-            String coursePosterImage = (String) contentHierarchyObj.get(Constants.POSTER_IMAGE);
+            Map<String, String> courseMetadata = ProjectUtil.fetchCourseMetadata(contextId, cassandraOperation,
+                    serverProperties, mapper);
+            String courseProvider = courseMetadata.get(Constants.SOURCE);
+            String courseName = courseMetadata.get(Constants.NAME);
+            String coursePosterImage = courseMetadata.get(Constants.POSTER_IMAGE);
 
 
             Resource resource = resourceLoader.getResource("classpath:certificate-kafka-json.json");
@@ -1382,14 +1222,10 @@ public class AssessmentServiceV5Impl implements AssessmentServiceV5 {
                 }
                 String linkUrl = serverProperties.getPublicAccessUrl()+certificateUrl;
 
-                Map<String, Object> hierachyMap = new HashMap<>();
-                hierachyMap.put(Constants.IDENTIFIER, contextId);
-                List<Map<String, Object>> contentHierarchyDetails = cassandraOperation.getRecordsByProperties(serverProperties.getContentHierarchyNamespace(), serverProperties.getContentHierarchyTable(), hierachyMap, null);
-
-                String contentHierarchyStr = (String) contentHierarchyDetails.get(0).get(Constants.HIERARCHY);
-                Map<String, Object> contentHierarchyObj = mapper.readValue(contentHierarchyStr, HashMap.class);
-                String courseName = (String) contentHierarchyObj.get(Constants.NAME);
-                String coursePosterImage = (String) contentHierarchyObj.get(Constants.POSTER_IMAGE);
+                Map<String, String> courseMetadata = ProjectUtil.fetchCourseMetadata(contextId, cassandraOperation,
+                        serverProperties, mapper);
+                String courseName = courseMetadata.get(Constants.NAME);
+                String coursePosterImage = courseMetadata.get(Constants.POSTER_IMAGE);
 
                 Map<String, Object> notificationData = new HashMap<>();
                 notificationData.put(Constants.RECIPIENT_EMAILS,Collections.singletonList(userId));

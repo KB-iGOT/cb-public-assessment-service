@@ -1,21 +1,33 @@
 package com.assessment.util;
 
+import com.assessment.cassandra.utils.CassandraOperation;
 import com.assessment.model.SBApiResponse;
 import com.assessment.model.SunbirdApiRespParam;
 import com.assessment.util.exceptions.ProjectCommonException;
 import com.assessment.util.exceptions.ResponseCode;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.google.common.collect.Lists;
 import org.apache.commons.lang.StringUtils;
 import org.joda.time.DateTime;
+import org.slf4j.Logger;
 import org.springframework.http.HttpStatus;
+import org.springframework.util.CollectionUtils;
+import org.springframework.util.ObjectUtils;
 
+import javax.crypto.spec.SecretKeySpec;
 import java.io.UnsupportedEncodingException;
 import java.net.URLDecoder;
+import java.security.Key;
+import java.sql.Timestamp;
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
 import java.util.*;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+
+import static java.util.stream.Collectors.toList;
 
 /**
  * This class will contains all the common utility methods.
@@ -125,6 +137,249 @@ public class ProjectUtil {
         response.getParams().setErrmsg(errMsg);
         response.setResponseCode(responseCode);
 
+    }
+
+    /**
+     * Shared by AssessmentServiceImpl/AssessmentServiceV4Impl/AssessmentServiceV5Impl, which were
+     * each carrying an identical private copy of this calculation.
+     */
+    public static Timestamp calculateAssessmentSubmitTime(int expectedDuration, Timestamp assessmentStartTime,
+                                                            int bufferTime, ServerProperties serverProperties) {
+        Calendar cal = Calendar.getInstance();
+        cal.setTimeInMillis(assessmentStartTime.getTime());
+        if (bufferTime > 0) {
+            cal.add(Calendar.SECOND,
+                    expectedDuration + Integer.parseInt(serverProperties.getUserAssessmentSubmissionDuration()));
+        } else {
+            cal.add(Calendar.SECOND, expectedDuration);
+        }
+        return new Timestamp(cal.getTime().getTime());
+    }
+
+    /**
+     * Shared by AssessmentServiceV4Impl/AssessmentServiceV5Impl, which were each carrying an
+     * identical private copy of this validation.
+     */
+    public static String validateIfQuestionIdsAreSame(
+            List<Map<String, Object>> sectionListFromSubmitRequest, List<String> desiredKeys,
+            Map<String, Object> existingAssessmentData, ObjectMapper mapper) throws java.io.IOException {
+        String questionSetFromAssessmentString = (String) existingAssessmentData
+                .get(Constants.ASSESSMENT_READ_RESPONSE_KEY);
+        if (!StringUtils.isNotBlank(questionSetFromAssessmentString)) {
+            return Constants.ASSESSMENT_SUBMIT_QUESTION_READ_FAILED;
+        }
+        Map<String, Object> questionSetFromAssessment = mapper.readValue(questionSetFromAssessmentString,
+                new TypeReference<Map<String, Object>>() {
+                });
+        if (questionSetFromAssessment != null && questionSetFromAssessment.get(Constants.CHILDREN) != null) {
+            List<Object> questionIdsFromAssessmentHierarchy = extractQuestionIdsFromHierarchy(questionSetFromAssessment);
+            List<Object> userQuestionIdsFromSubmitRequest = extractQuestionIdsFromSubmitRequest(
+                    sectionListFromSubmitRequest, desiredKeys);
+            if (!new HashSet<>(questionIdsFromAssessmentHierarchy).containsAll(userQuestionIdsFromSubmitRequest)) {
+                return Constants.ASSESSMENT_SUBMIT_INVALID_QUESTION;
+            }
+        }
+        return "";
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Object> extractQuestionIdsFromHierarchy(Map<String, Object> questionSetFromAssessment) {
+        List<Map<String, Object>> sections = (List<Map<String, Object>>) questionSetFromAssessment
+                .get(Constants.CHILDREN);
+        List<String> desiredKey = Lists.newArrayList(Constants.CHILD_NODES);
+        List<Object> questionList = sections.stream()
+                .flatMap(x -> desiredKey.stream().filter(x::containsKey).map(x::get)).collect(toList());
+        List<Object> questionIdsFromAssessmentHierarchy = new ArrayList<>();
+        for (Object question : questionList) {
+            questionIdsFromAssessmentHierarchy.addAll((List<String>) question);
+        }
+        return questionIdsFromAssessmentHierarchy;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Object> extractQuestionIdsFromSubmitRequest(
+            List<Map<String, Object>> sectionListFromSubmitRequest, List<String> desiredKeys) {
+        List<Map<String, Object>> questionsListFromSubmitRequest = new ArrayList<>();
+        for (Map<String, Object> userSectionData : sectionListFromSubmitRequest) {
+            if (userSectionData.containsKey(Constants.CHILDREN)
+                    && !ObjectUtils.isEmpty(userSectionData.get(Constants.CHILDREN))) {
+                questionsListFromSubmitRequest
+                        .addAll((List<Map<String, Object>>) userSectionData.get(Constants.CHILDREN));
+            }
+        }
+        return questionsListFromSubmitRequest.stream()
+                .flatMap(x -> desiredKeys.stream().filter(x::containsKey).map(x::get))
+                .collect(Collectors.toList());
+    }
+
+    /**
+     * Shared by AssessmentServiceV4Impl and AssessmentServiceV5Impl (which also used this twice
+     * internally), which were each carrying an identical copy of this content-hierarchy lookup.
+     */
+    public static Map<String, String> fetchCourseMetadata(Object identifier, CassandraOperation cassandraOperation,
+            ServerProperties serverProperties, ObjectMapper mapper) throws java.io.IOException {
+        Map<String, Object> propertyMap = new HashMap<>();
+        propertyMap.put(Constants.IDENTIFIER, identifier);
+        List<Map<String, Object>> contentHierarchyDetails = cassandraOperation.getRecordsByProperties(
+                serverProperties.getContentHierarchyNamespace(), serverProperties.getContentHierarchyTable(),
+                propertyMap, null);
+        String contentHierarchyStr = (String) contentHierarchyDetails.get(0).get(Constants.HIERARCHY);
+        Map<String, Object> contentHierarchyObj = mapper.readValue(contentHierarchyStr, HashMap.class);
+        Map<String, String> courseMetadata = new HashMap<>();
+        courseMetadata.put(Constants.SOURCE, (String) contentHierarchyObj.get(Constants.SOURCE));
+        courseMetadata.put(Constants.NAME, (String) contentHierarchyObj.get(Constants.NAME));
+        courseMetadata.put(Constants.POSTER_IMAGE, (String) contentHierarchyObj.get(Constants.POSTER_IMAGE));
+        return courseMetadata;
+    }
+
+    /**
+     * Shared by AssessmentServiceImpl and AssessmentServiceV5Impl, which each carried an identical
+     * copy of this request-body parsing logic.
+     */
+    public static List<String> getQuestionIdList(Map<String, Object> questionListRequest, Logger logger) {
+        try {
+            if (questionListRequest.containsKey(Constants.REQUEST)) {
+                Map<String, Object> request = (Map<String, Object>) questionListRequest.get(Constants.REQUEST);
+                if ((!ObjectUtils.isEmpty(request)) && request.containsKey(Constants.SEARCH)) {
+                    Map<String, Object> searchObj = (Map<String, Object>) request.get(Constants.SEARCH);
+                    if (!ObjectUtils.isEmpty(searchObj) && searchObj.containsKey(Constants.IDENTIFIER)
+                            && !CollectionUtils.isEmpty((List<String>) searchObj.get(Constants.IDENTIFIER))) {
+                        return (List<String>) searchObj.get(Constants.IDENTIFIER);
+                    }
+                }
+            }
+        } catch (Exception e) {
+            logger.error(String.format("Failed to process the questionList request body. %s", e.getMessage()));
+        }
+        return Collections.emptyList();
+    }
+
+    /**
+     * Shared by AssessmentServiceV4Impl/AssessmentServiceV5Impl (each used twice internally),
+     * which were each carrying an identical copy of this question-set extraction.
+     */
+    public static Map<String, Object> extractQuestionSetFromAssessment(Map<String, Object> existingAssessmentData,
+            ObjectMapper mapper) throws java.io.IOException {
+        String questionSetFromAssessmentString = (String) existingAssessmentData
+                .get(Constants.ASSESSMENT_READ_RESPONSE_KEY);
+        Map<String, Object> questionSetFromAssessment = null;
+        if (StringUtils.isNotBlank(questionSetFromAssessmentString)) {
+            questionSetFromAssessment = mapper.readValue(questionSetFromAssessmentString,
+                    new TypeReference<Map<String, Object>>() {
+                    });
+        }
+        return questionSetFromAssessment;
+    }
+
+    /**
+     * Shared by AssessmentServiceV4Impl/AssessmentServiceV5Impl, which were each carrying an
+     * identical copy of this per-section question lookup used inside the hierarchySectionList
+     * loop in submitAssessmentAsync.
+     */
+    @SuppressWarnings("unchecked")
+    public static List<Map<String, Object>> findUserSectionQuestions(Map<String, Object> hierarchySection,
+            List<Map<String, Object>> sectionListFromSubmitRequest, String scoreCutOffType) {
+        String hierarchySectionId = (String) hierarchySection.get(Constants.IDENTIFIER);
+        String userSectionId = "";
+        Map<String, Object> userSectionData = new HashMap<>();
+        for (Map<String, Object> sectionFromSubmitRequest : sectionListFromSubmitRequest) {
+            userSectionId = (String) sectionFromSubmitRequest.get(Constants.IDENTIFIER);
+            if (userSectionId.equalsIgnoreCase(hierarchySectionId)) {
+                userSectionData = sectionFromSubmitRequest;
+                break;
+            }
+        }
+
+        hierarchySection.put(Constants.SCORE_CUTOFF_TYPE, scoreCutOffType);
+        List<Map<String, Object>> questionsListFromSubmitRequest = new ArrayList<>();
+        if (userSectionData.containsKey(Constants.CHILDREN)
+                && !ObjectUtils.isEmpty(userSectionData.get(Constants.CHILDREN))) {
+            questionsListFromSubmitRequest = (List<Map<String, Object>>) userSectionData.get(Constants.CHILDREN);
+        }
+        return questionsListFromSubmitRequest;
+    }
+
+    /**
+     * Shared by AssessmentServiceV4Impl/AssessmentServiceV5Impl, which were each carrying an
+     * identical copy of this existing-submission validation (expiry + question-id match check).
+     */
+    public static String validateExistingAssessmentSubmission(List<Map<String, Object>> existingDataList,
+            Map<String, Object> existingAssessmentData, Map<String, Object> assessmentHierarchy,
+            List<Map<String, Object>> hierarchySectionList, List<Map<String, Object>> sectionListFromSubmitRequest,
+            ServerProperties serverProperties, ObjectMapper mapper) throws java.io.IOException {
+        if (existingDataList.isEmpty()) {
+            return Constants.USER_ASSESSMENT_DATA_NOT_PRESENT;
+        } else {
+            existingAssessmentData.putAll(existingDataList.get(0));
+        }
+
+        Date assessmentStartTime = (Date) existingAssessmentData.get(Constants.START_TIME);
+        if (assessmentStartTime == null) {
+            return Constants.READ_ASSESSMENT_START_TIME_FAILED;
+        }
+        int expectedDuration = (Integer) assessmentHierarchy.get(Constants.EXPECTED_DURATION);
+        Timestamp later = calculateAssessmentSubmitTime(expectedDuration, new Timestamp(assessmentStartTime.getTime()),
+                Integer.parseInt(serverProperties.getUserAssessmentSubmissionDuration()), serverProperties);
+        Timestamp submissionTime = new Timestamp(new Date().getTime());
+        int time = submissionTime.compareTo(later);
+        if (time <= 0) {
+            List<String> desiredKeys = Lists.newArrayList(Constants.IDENTIFIER);
+            List<Object> hierarchySectionIds = hierarchySectionList.stream()
+                    .flatMap(x -> desiredKeys.stream().filter(x::containsKey).map(x::get)).collect(toList());
+            List<Object> submitSectionIds = sectionListFromSubmitRequest.stream()
+                    .flatMap(x -> desiredKeys.stream().filter(x::containsKey).map(x::get)).collect(toList());
+            if (!new HashSet<>(hierarchySectionIds).containsAll(submitSectionIds)) {
+                return Constants.WRONG_SECTION_DETAILS;
+            } else {
+                String areQuestionIdsSame = validateIfQuestionIdsAreSame(sectionListFromSubmitRequest,
+                        desiredKeys, existingAssessmentData, mapper);
+                if (!areQuestionIdsSame.isEmpty())
+                    return areQuestionIdsSame;
+            }
+        } else {
+            return Constants.ASSESSMENT_SUBMIT_EXPIRED;
+        }
+
+        return "";
+    }
+
+    /**
+     * Shared by AssessmentServiceV4Impl/AssessmentServiceV5Impl, which were each carrying an
+     * identical copy of this final-results calculation (V5 additionally copies the NAME field).
+     */
+    public static Map<String, Object> calculateAssessmentFinalResults(Map<String, Object> assessmentLevelResult,
+            boolean includeName, Logger logger) {
+        Map<String, Object> res = new HashMap<>();
+        try {
+            res.put(Constants.CHILDREN, Collections.singletonList(assessmentLevelResult));
+            Double result = (Double) assessmentLevelResult.get(Constants.RESULT);
+            res.put(Constants.OVERALL_RESULT, result);
+            res.put(Constants.TOTAL, assessmentLevelResult.get(Constants.TOTAL));
+            res.put(Constants.BLANK, assessmentLevelResult.get(Constants.BLANK));
+            res.put(Constants.CORRECT, assessmentLevelResult.get(Constants.CORRECT));
+            res.put(Constants.PASS_PERCENTAGE, assessmentLevelResult.get(Constants.PASS_PERCENTAGE));
+            res.put(Constants.INCORRECT, assessmentLevelResult.get(Constants.INCORRECT));
+            if (includeName) {
+                res.put(Constants.NAME, assessmentLevelResult.get(Constants.NAME));
+            }
+            Integer minimumPassPercentage = (Integer) assessmentLevelResult.get(Constants.PASS_PERCENTAGE);
+            res.put(Constants.PASS, result >= minimumPassPercentage);
+        } catch (Exception e) {
+            logger.error("Failed to calculate Assessment final results. Exception: ", e);
+        }
+        return res;
+    }
+
+    /**
+     * Shared by EncryptionServiceImpl and DecryptionServiceImpl, which each carried an identical
+     * copy of this algorithm/key-generation logic.
+     */
+    public static final String ENCRYPTION_ALGORITHM = "AES";
+    private static final byte[] ENCRYPTION_KEY_VALUE =
+            new byte[]{'T', 'h', 'i', 's', 'A', 's', 'I', 'S', 'e', 'r', 'c', 'e', 'K', 't', 'e', 'y'};
+
+    public static Key generateEncryptionKey() {
+        return new SecretKeySpec(ENCRYPTION_KEY_VALUE, ENCRYPTION_ALGORITHM);
     }
 
 }
