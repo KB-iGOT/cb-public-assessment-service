@@ -573,8 +573,8 @@ class AssessmentUtilServiceV2ImplTest {
         questionSetDetailsMap.put(Constants.MINIMUM_PASS_PERCENTAGE, 40);
         questionSetDetailsMap.put(Constants.TOTAL_MARKS, 10);
 
-        // MCQ_MCA_W is not handled by getQumlAnswers' correct-answer extraction switch (falls to
-        // default), so it avoids the ANSWER-as-boolean cast that only applies to MCQ_SCA/MCQ_MCA.
+        // Uses MCQ_MCA_W as the question type here to avoid the answer-as-boolean handling
+        // that only applies to MCQ_SCA and MCQ_MCA question types.
         Map<String, Object> userOption = new HashMap<>();
         userOption.put(Constants.INDEX, "1");
         Map<String, Object> userQ = userQuestion("q1", Constants.MCQ_MCA_W, Collections.singletonList(userOption));

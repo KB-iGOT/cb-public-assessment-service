@@ -259,8 +259,7 @@ class RedisCacheMgrTest {
     void putCacheAsStringArrayShouldUseDefaultTtlWhenNull() {
         redisCacheMgr.putCacheAsStringArray("arrKey", new String[]{"a", "b"}, null);
         // verifies no exception; default ttl path exercised
-        org.mockito.Mockito.verify(jedis).sadd(org.mockito.ArgumentMatchers.eq("CB_EXT_arrKey"),
-                org.mockito.ArgumentMatchers.eq(new String[]{"a", "b"}));
+        org.mockito.Mockito.verify(jedis).sadd("CB_EXT_arrKey", new String[]{"a", "b"});
         org.mockito.Mockito.verify(jedis).expire(org.mockito.ArgumentMatchers.eq("CB_EXT_arrKey"),
                 org.mockito.ArgumentMatchers.anyInt());
     }
