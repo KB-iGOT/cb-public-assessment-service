@@ -160,44 +160,56 @@ public class ProjectUtil {
      * Shared by AssessmentServiceV4Impl/AssessmentServiceV5Impl, which were each carrying an
      * identical private copy of this validation.
      */
-    public static String validateIfQuestionIdsAreSame(Map<String, Object> submitRequest,
+    public static String validateIfQuestionIdsAreSame(
             List<Map<String, Object>> sectionListFromSubmitRequest, List<String> desiredKeys,
-            Map<String, Object> existingAssessmentData, ObjectMapper mapper) throws Exception {
+            Map<String, Object> existingAssessmentData, ObjectMapper mapper) throws java.io.IOException {
         String questionSetFromAssessmentString = (String) existingAssessmentData
                 .get(Constants.ASSESSMENT_READ_RESPONSE_KEY);
-        if (StringUtils.isNotBlank(questionSetFromAssessmentString)) {
-            Map<String, Object> questionSetFromAssessment = mapper.readValue(questionSetFromAssessmentString,
-                    new TypeReference<Map<String, Object>>() {
-                    });
-            if (questionSetFromAssessment != null && questionSetFromAssessment.get(Constants.CHILDREN) != null) {
-                List<Map<String, Object>> sections = (List<Map<String, Object>>) questionSetFromAssessment
-                        .get(Constants.CHILDREN);
-                List<String> desiredKey = Lists.newArrayList(Constants.CHILD_NODES);
-                List<Object> questionList = sections.stream()
-                        .flatMap(x -> desiredKey.stream().filter(x::containsKey).map(x::get)).collect(toList());
-                List<Object> questionIdsFromAssessmentHierarchy = new ArrayList<>();
-                List<Map<String, Object>> questionsListFromSubmitRequest = new ArrayList<>();
-                for (Object question : questionList) {
-                    questionIdsFromAssessmentHierarchy.addAll((List<String>) question);
-                }
-                for (Map<String, Object> userSectionData : sectionListFromSubmitRequest) {
-                    if (userSectionData.containsKey(Constants.CHILDREN)
-                            && !ObjectUtils.isEmpty(userSectionData.get(Constants.CHILDREN))) {
-                        questionsListFromSubmitRequest
-                                .addAll((List<Map<String, Object>>) userSectionData.get(Constants.CHILDREN));
-                    }
-                }
-                List<Object> userQuestionIdsFromSubmitRequest = questionsListFromSubmitRequest.stream()
-                        .flatMap(x -> desiredKeys.stream().filter(x::containsKey).map(x::get))
-                        .collect(Collectors.toList());
-                if (!new HashSet<>(questionIdsFromAssessmentHierarchy).containsAll(userQuestionIdsFromSubmitRequest)) {
-                    return Constants.ASSESSMENT_SUBMIT_INVALID_QUESTION;
-                }
-            }
-        } else {
+        if (!StringUtils.isNotBlank(questionSetFromAssessmentString)) {
             return Constants.ASSESSMENT_SUBMIT_QUESTION_READ_FAILED;
         }
+        Map<String, Object> questionSetFromAssessment = mapper.readValue(questionSetFromAssessmentString,
+                new TypeReference<Map<String, Object>>() {
+                });
+        if (questionSetFromAssessment != null && questionSetFromAssessment.get(Constants.CHILDREN) != null) {
+            List<Object> questionIdsFromAssessmentHierarchy = extractQuestionIdsFromHierarchy(questionSetFromAssessment);
+            List<Object> userQuestionIdsFromSubmitRequest = extractQuestionIdsFromSubmitRequest(
+                    sectionListFromSubmitRequest, desiredKeys);
+            if (!new HashSet<>(questionIdsFromAssessmentHierarchy).containsAll(userQuestionIdsFromSubmitRequest)) {
+                return Constants.ASSESSMENT_SUBMIT_INVALID_QUESTION;
+            }
+        }
         return "";
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Object> extractQuestionIdsFromHierarchy(Map<String, Object> questionSetFromAssessment) {
+        List<Map<String, Object>> sections = (List<Map<String, Object>>) questionSetFromAssessment
+                .get(Constants.CHILDREN);
+        List<String> desiredKey = Lists.newArrayList(Constants.CHILD_NODES);
+        List<Object> questionList = sections.stream()
+                .flatMap(x -> desiredKey.stream().filter(x::containsKey).map(x::get)).collect(toList());
+        List<Object> questionIdsFromAssessmentHierarchy = new ArrayList<>();
+        for (Object question : questionList) {
+            questionIdsFromAssessmentHierarchy.addAll((List<String>) question);
+        }
+        return questionIdsFromAssessmentHierarchy;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Object> extractQuestionIdsFromSubmitRequest(
+            List<Map<String, Object>> sectionListFromSubmitRequest, List<String> desiredKeys) {
+        List<Map<String, Object>> questionsListFromSubmitRequest = new ArrayList<>();
+        for (Map<String, Object> userSectionData : sectionListFromSubmitRequest) {
+            if (userSectionData.containsKey(Constants.CHILDREN)
+                    && !ObjectUtils.isEmpty(userSectionData.get(Constants.CHILDREN))) {
+                questionsListFromSubmitRequest
+                        .addAll((List<Map<String, Object>>) userSectionData.get(Constants.CHILDREN));
+            }
+        }
+        return questionsListFromSubmitRequest.stream()
+                .flatMap(x -> desiredKeys.stream().filter(x::containsKey).map(x::get))
+                .collect(Collectors.toList());
     }
 
     /**
@@ -294,7 +306,7 @@ public class ProjectUtil {
     public static String validateExistingAssessmentSubmission(List<Map<String, Object>> existingDataList,
             Map<String, Object> existingAssessmentData, Map<String, Object> assessmentHierarchy,
             List<Map<String, Object>> hierarchySectionList, List<Map<String, Object>> sectionListFromSubmitRequest,
-            ServerProperties serverProperties, ObjectMapper mapper) throws Exception {
+            ServerProperties serverProperties, ObjectMapper mapper) throws java.io.IOException {
         if (existingDataList.isEmpty()) {
             return Constants.USER_ASSESSMENT_DATA_NOT_PRESENT;
         } else {
@@ -319,7 +331,7 @@ public class ProjectUtil {
             if (!new HashSet<>(hierarchySectionIds).containsAll(submitSectionIds)) {
                 return Constants.WRONG_SECTION_DETAILS;
             } else {
-                String areQuestionIdsSame = validateIfQuestionIdsAreSame(null, sectionListFromSubmitRequest,
+                String areQuestionIdsSame = validateIfQuestionIdsAreSame(sectionListFromSubmitRequest,
                         desiredKeys, existingAssessmentData, mapper);
                 if (!areQuestionIdsSame.isEmpty())
                     return areQuestionIdsSame;

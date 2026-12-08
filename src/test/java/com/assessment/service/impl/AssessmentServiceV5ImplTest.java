@@ -37,6 +37,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -661,13 +663,15 @@ class AssessmentServiceV5ImplTest {
         when(outboundRequestHandlerService.fetchResultUsingPost(anyString(), any(), any())).thenReturn(Collections.emptyMap());
 
         service.processNotification(request);
-        // No assertions on outcome needed beyond not throwing; interaction verified via no exception.
+
+        verify(outboundRequestHandlerService).fetchResultUsingPost(anyString(), any(), any());
     }
 
     @Test
     void processNotificationShouldLogAndReturnWhenRequestInvalid() {
         service.processNotification(Collections.emptyMap());
-        // Should not throw even though request is invalid.
+
+        verify(outboundRequestHandlerService, never()).fetchResultUsingPost(anyString(), any(), any());
     }
 
     // ---------- processDownloadNotification ----------
@@ -683,7 +687,8 @@ class AssessmentServiceV5ImplTest {
                 .thenReturn(Collections.emptyList());
 
         service.processDownloadNotification(request);
-        // Should not throw.
+
+        verify(outboundRequestHandlerService, never()).fetchResultUsingPost(anyString(), any(), any());
     }
 
     @Test
@@ -711,7 +716,8 @@ class AssessmentServiceV5ImplTest {
         when(outboundRequestHandlerService.fetchResultUsingPost(anyString(), any(), any())).thenReturn(Collections.emptyMap());
 
         service.processDownloadNotification(request);
-        // Should not throw.
+
+        verify(outboundRequestHandlerService).fetchResultUsingPost(anyString(), any(), any());
     }
 
     // ---------- pure helper methods ----------

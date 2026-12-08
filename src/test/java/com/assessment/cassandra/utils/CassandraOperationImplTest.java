@@ -4,7 +4,6 @@ import com.assessment.model.SBApiResponse;
 import com.assessment.util.Constants;
 import com.datastax.driver.core.ColumnDefinitions;
 import com.datastax.driver.core.ExecutionInfo;
-import com.datastax.driver.core.PagingState;
 import com.datastax.driver.core.PreparedStatement;
 import com.datastax.driver.core.ResultSet;
 import com.datastax.driver.core.Row;
@@ -32,6 +31,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -177,6 +177,8 @@ class CassandraOperationImplTest {
         Map<String, Object> compositeKey = Collections.singletonMap("id", "u1");
 
         cassandraOperation.deleteRecord("ks", "tbl", compositeKey);
+
+        verify(session).execute(any(Statement.class));
     }
 
     @Test
@@ -298,8 +300,9 @@ class CassandraOperationImplTest {
     @Test
     void getRecordCountWithUserIdShouldRethrowOnException() {
         when(session.execute(any(Statement.class))).thenThrow(new RuntimeException("db down"));
+        Date fromDate = new Date();
         assertThrows(RuntimeException.class,
-                () -> cassandraOperation.getRecordCountWithUserId("ks", "tbl", "u1", new Date()));
+                () -> cassandraOperation.getRecordCountWithUserId("ks", "tbl", "u1", fromDate));
     }
 
     @Test

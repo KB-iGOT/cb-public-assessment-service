@@ -18,7 +18,7 @@ class ServerPropertiesTest {
     }
 
     @Test
-    void shouldGetAndSetSimpleStringProperties() {
+    void shouldGetAndSetSimpleStringPropertiesPart1() {
         props.setAssessmentHost("host1");
         assertEquals("host1", props.getAssessmentHost());
 
@@ -66,7 +66,10 @@ class ServerPropertiesTest {
 
         props.setEncryptionKey("encKey");
         assertEquals("encKey", props.getEncryptionKey());
+    }
 
+    @Test
+    void shouldGetAndSetSimpleStringPropertiesPart2() {
         props.setSvgTemplate("svg");
         assertEquals("svg", props.getSvgTemplate());
 

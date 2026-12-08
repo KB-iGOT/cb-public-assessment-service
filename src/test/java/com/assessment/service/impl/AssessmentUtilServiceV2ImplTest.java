@@ -21,16 +21,12 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -88,13 +84,7 @@ class AssessmentUtilServiceV2ImplTest {
     }
 
     private Map<String, Object> answerQuestion(String id, String questionType, List<Map<String, Object>> options) {
-        Map<String, Object> question = new HashMap<>();
-        question.put(Constants.IDENTIFIER, id);
-        question.put(Constants.QUESTION_TYPE, questionType);
-        Map<String, Object> editorState = new HashMap<>();
-        editorState.put(Constants.OPTIONS, options);
-        question.put(Constants.EDITOR_STATE, editorState);
-        return question;
+        return userQuestion(id, questionType, options);
     }
 
     @Test

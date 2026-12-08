@@ -67,10 +67,11 @@ class RedisCacheMgrTest {
 
         // No direct getter, but calling putCache(key,obj) should not throw and should use the ttl internally.
         redisCacheMgr.putCache("key1", "value1");
+        verifySetAndExpireCalled("key1", 500);
     }
 
     @Test
-    void putCacheShouldSerializeAndStoreWithTtl() throws Exception {
+    void putCacheShouldSerializeAndStoreWithTtl() {
         redisCacheMgr.putCache("key1", "value1", 100);
         verifySetAndExpireCalled("key1", 100);
     }
@@ -80,6 +81,8 @@ class RedisCacheMgrTest {
         doThrow(new RuntimeException("redis down")).when(jedis).set(anyString(), anyString());
         redisCacheMgr.putCache("key1", "value1", 100);
         // no exception propagated
+        org.mockito.Mockito.verify(jedis, org.mockito.Mockito.never()).expire(anyString(),
+                org.mockito.ArgumentMatchers.anyInt());
     }
 
     @Test
@@ -256,17 +259,24 @@ class RedisCacheMgrTest {
     void putCacheAsStringArrayShouldUseDefaultTtlWhenNull() {
         redisCacheMgr.putCacheAsStringArray("arrKey", new String[]{"a", "b"}, null);
         // verifies no exception; default ttl path exercised
+        org.mockito.Mockito.verify(jedis).sadd(org.mockito.ArgumentMatchers.eq("CB_EXT_arrKey"),
+                org.mockito.ArgumentMatchers.eq(new String[]{"a", "b"}));
+        org.mockito.Mockito.verify(jedis).expire(org.mockito.ArgumentMatchers.eq("CB_EXT_arrKey"),
+                org.mockito.ArgumentMatchers.anyInt());
     }
 
     @Test
     void putCacheAsStringArrayShouldUseProvidedTtl() {
         redisCacheMgr.putCacheAsStringArray("arrKey", new String[]{"a", "b"}, 500);
+        org.mockito.Mockito.verify(jedis).expire("CB_EXT_arrKey", 500);
     }
 
     @Test
     void putCacheAsStringArrayShouldSwallowException() {
         doThrow(new RuntimeException("fail")).when(jedis).sadd(anyString(), any(String[].class));
         redisCacheMgr.putCacheAsStringArray("arrKey", new String[]{"a"}, 100);
+        org.mockito.Mockito.verify(jedis, org.mockito.Mockito.never()).expire(anyString(),
+                org.mockito.ArgumentMatchers.anyInt());
     }
 
     private void verifySetAndExpireCalled(String key, int ttl) {

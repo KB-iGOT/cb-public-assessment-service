@@ -122,38 +122,42 @@ public abstract class CharacterEncoder {
    */
   private void encodeStream(InputStream inStream, OutputStream outStream, boolean alwaysWriteLineSuffix)
       throws IOException {
-    int j;
-    int numBytes;
     byte tmpbuffer[] = new byte[bytesPerLine()];
 
     encodeBufferPrefix(outStream);
 
-    while (true) {
-      numBytes = readFully(inStream, tmpbuffer);
-      if (numBytes == 0) {
+    int numBytes;
+    while ((numBytes = readFully(inStream, tmpbuffer)) != 0) {
+      encodeLine(outStream, tmpbuffer, numBytes);
+      if (!writeLineSuffixAndContinue(outStream, numBytes, alwaysWriteLineSuffix)) {
         break;
-      }
-      encodeLinePrefix(outStream, numBytes);
-      for (j = 0; j < numBytes; j += bytesPerAtom()) {
-
-        if ((j + bytesPerAtom()) <= numBytes) {
-          encodeAtom(outStream, tmpbuffer, j, bytesPerAtom());
-        } else {
-          encodeAtom(outStream, tmpbuffer, j, (numBytes) - j);
-        }
-      }
-      if (alwaysWriteLineSuffix) {
-        encodeLineSuffix(outStream);
-        if (numBytes < bytesPerLine()) {
-          break;
-        }
-      } else if (numBytes < bytesPerLine()) {
-        break;
-      } else {
-        encodeLineSuffix(outStream);
       }
     }
     encodeBufferSuffix(outStream);
+  }
+
+  private void encodeLine(OutputStream outStream, byte[] tmpbuffer, int numBytes) throws IOException {
+    encodeLinePrefix(outStream, numBytes);
+    for (int j = 0; j < numBytes; j += bytesPerAtom()) {
+      if ((j + bytesPerAtom()) <= numBytes) {
+        encodeAtom(outStream, tmpbuffer, j, bytesPerAtom());
+      } else {
+        encodeAtom(outStream, tmpbuffer, j, (numBytes) - j);
+      }
+    }
+  }
+
+  private boolean writeLineSuffixAndContinue(OutputStream outStream, int numBytes, boolean alwaysWriteLineSuffix)
+      throws IOException {
+    if (alwaysWriteLineSuffix) {
+      encodeLineSuffix(outStream);
+      return numBytes >= bytesPerLine();
+    } else if (numBytes < bytesPerLine()) {
+      return false;
+    } else {
+      encodeLineSuffix(outStream);
+      return true;
+    }
   }
 
   /**
